@@ -41,6 +41,7 @@ class PipeWireController:
 
     def __init__(self, poll_interval: float = 0.5):
         self.last_values: dict[str, float] = {}
+        self.last_input_values: dict[str, float] = {}
         self.node_cache: dict[str, list[str]] = {}
         self.poll_interval = poll_interval
         self.running = True
@@ -506,6 +507,77 @@ class PipeWireController:
 
         return matches
 
+    # --------------------------------------------------------- Source inputs (mic)
+
+    def _find_source_inputs(self, app_name: str) -> list:
+        """
+        Find pulsectl source input objects for app_name.
+        Source inputs are per-app mic streams (e.g. Discord's mic).
+        Uses same matching logic as _find_sink_inputs.
+        """
+        name = app_name.lower()
+        try:
+            with self._pulse_conn() as pulse:
+                source_inputs = pulse.source_input_list()
+        except Exception as e:
+            print(f"pulsectl source_input_list error: {e}")
+            return []
+
+        matches = []
+
+        # Pass 1: direct proplist name match
+        for si in source_inputs:
+            for field in ("application.name", "node.name", "application.process.binary"):
+                if si.proplist.get(field, "").lower() == name:
+                    matches.append(si)
+                    break
+
+        if matches:
+            return matches
+
+        # Pass 2: wpctl node ID -> client.id
+        node_ids = set(self.node_cache.get(name, []))
+        for si in source_inputs:
+            if si.proplist.get("client.id", "") in node_ids:
+                matches.append(si)
+
+        return matches
+
+    def set_input_volume(self, app_name: str, volume: float) -> None:
+        """Set mic/input volume for app_name. Silently skips if no mic stream."""
+        if abs(self.last_input_values.get(app_name, -1) - volume) < 0.01:
+            return
+        self.last_input_values[app_name] = volume
+        self._apply_input_volume_by_name(app_name, volume)
+
+    def mute_input(self, app_name: str, muted: bool) -> None:
+        """Mute or unmute the mic input stream for app_name."""
+        try:
+            with self._pulse_conn() as pulse:
+                targets = self._find_source_inputs(app_name)
+                target_ids = {si.index for si in targets}
+                fresh = pulse.source_input_list()
+                for si in fresh:
+                    if si.index in target_ids:
+                        pulse.mute(si, muted)
+        except Exception as e:
+            print(f"pulsectl mute input error for {app_name}: {e}")
+
+    def _apply_input_volume_by_name(self, app_name: str, volume: float) -> None:
+        """Set mic volume on all matching source inputs."""
+        targets = self._find_source_inputs(app_name)
+        if not targets:
+            return  # App has no mic input — silently skip
+        try:
+            with self._pulse_conn() as pulse:
+                target_ids = {si.index for si in targets}
+                fresh = pulse.source_input_list()
+                for si in fresh:
+                    if si.index in target_ids:
+                        pulse.volume_set_all_chans(si, volume)
+        except Exception as e:
+            print(f"pulsectl input volume error for {app_name}: {e}")
+
     def _apply_volume_by_name(self, app_name: str, volume: float) -> None:
         """Set volume on all matching sink inputs via pulsectl."""
         sink_inputs = self._find_sink_inputs(app_name)
@@ -615,3 +687,5 @@ class PipeWireController:
 
             for app_name, volume in list(self.last_values.items()):
                 self._apply_volume_by_name(app_name, volume)
+            for app_name, volume in list(self.last_input_values.items()):
+                self._apply_input_volume_by_name(app_name, volume)

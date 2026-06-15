@@ -99,13 +99,21 @@ class MidiEngine:
         self.slider_soloed = [False] * num_channels
         self._all_muted    = False
         self._last_value   = [0] * 128
-        self._r_press_time: dict[int, float] = {}  # channel -> time R was pressed
-        self._r_cleared: dict[int, bool] = {}    # channel -> whether long-press clear fired
-        self._start_time: float = time.time()    # used to ignore echoed MIDI at startup
+
+        # Input (mic) state per channel
+        self.knob_values  = [1.0]   * num_channels  # mic volume 0.0–1.0
+        self.input_muted  = [False] * num_channels  # mic muted state
+
+        # Long-press R state
+        self._r_press_time: dict[int, float] = {}
+        self._r_cleared:    dict[int, bool]  = {}
+        self._start_time: float = time.time()
+
+        # Long-press M state (for mute-input on hold)
+        self._m_press_time: dict[int, float] = {}
+        self._m_cleared:    dict[int, bool]  = {}
 
         # Per-channel app history for deferred rebind
-        # BUG FIX: when an app is moved to a new channel, it is removed
-        # from the old channel's history so it only rebinds to the new one.
         self.slider_app_history: list[list[str]] = [[] for _ in range(num_channels)]
 
         self.midi_in  = rtmidi.MidiIn()
@@ -123,30 +131,31 @@ class MidiEngine:
     # ----------------------------------------------------------------- Profile
 
     def _init_note_map(self) -> None:
-        """Build reverse lookup: note number -> action name."""
         t = self.profile.get("transport", {})
         a = self.profile.get("transport_actions", {})
         cb = self.profile.get("channel_buttons", {})
         leds = self.profile.get("leds", {})
 
-        # Note -> action name
         self.note_action: dict[int, str] = {}
         for action_key, note in t.items():
             if isinstance(note, int):
                 self.note_action[note] = a.get(action_key, "unassigned")
 
-        # Channel button base notes
         self.rec_note_base  = cb.get("rec_note_base",  0)
         self.solo_note_base = cb.get("solo_note_base", 8)
         self.mute_note_base = cb.get("mute_note_base", 16)
 
-        # LED base notes
         self.led_rec_base  = leds.get("rec_base",  0)
         self.led_solo_base = leds.get("solo_base", 8)
         self.led_mute_base = leds.get("mute_base", 16)
 
-        # Slider type
         self.slider_type = self.profile.get("sliders", {}).get("type", "pitchbend")
+
+        # All transport button notes — used for transport LED control
+        self.transport_led_notes = [
+            note for note in t.values()
+            if isinstance(note, int)
+        ]
 
     # ------------------------------------------------------------------ Ports
 
@@ -195,12 +204,10 @@ class MidiEngine:
     def bind_slider_to_app(self, channel_index: int, app_name: str) -> None:
         current = self.slider_app[channel_index]
 
-        # Toggle off if already bound to this app on this channel
         if current == app_name:
             print(f"Channel {channel_index} unbound from {app_name}")
             self.slider_app[channel_index] = None
             self.pw.set_volume(app_name, 1.0)
-            # Keep in history so deferred rebind still works
             self._update_led_all()
             return
 
@@ -208,10 +215,6 @@ class MidiEngine:
             print("Bind failed: no app")
             return
 
-        # BUG FIX: Remove app from any other channel's active slot AND history.
-        # This ensures the app only auto-rebinds to this channel in future,
-        # not the old one. (e.g. moving Minecraft from ch1 to ch2 means next
-        # time Minecraft opens it goes to ch2, not ch1.)
         for i in range(self.num_channels):
             if i == channel_index:
                 continue
@@ -221,7 +224,6 @@ class MidiEngine:
             if app_name in self.slider_app_history[i]:
                 self.slider_app_history[i].remove(app_name)
 
-        # Add to this channel's history if not already there
         if app_name not in self.slider_app_history[channel_index]:
             self.slider_app_history[channel_index].append(app_name)
 
@@ -234,12 +236,6 @@ class MidiEngine:
     # ------------------------------------------------------- Auto-unbind loop
 
     def _auto_unbind_loop(self) -> None:
-        """
-        Unbind a channel when its app closes entirely.
-        Uses process-level checking (psutil) rather than audio activity,
-        so apps that pause audio (e.g. Firefox with a paused video) are
-        NOT unbound — only apps that have actually quit.
-        """
         while True:
             for i, app_name in enumerate(self.slider_app):
                 if app_name and not self.pw.is_app_running(app_name):
@@ -252,18 +248,12 @@ class MidiEngine:
     # ---------------------------------------------------- Deferred rebind loop
 
     def _deferred_rebind_loop(self) -> None:
-        """
-        Watch for saved apps that weren't running at startup and
-        auto-bind them when they appear. Each channel can have multiple
-        saved apps — first one found running wins.
-        Only binds if the channel is currently empty.
-        """
         while True:
             time.sleep(3.0)
             active_apps = self.pw.get_apps()
             for i, app_list in enumerate(self.slider_app_history):
                 if self.slider_app[i] is not None:
-                    continue  # Channel already occupied — first bind wins
+                    continue
                 for app_name in app_list:
                     if (app_name in active_apps
                             and app_name not in self.pw.IGNORE_APPS
@@ -292,6 +282,62 @@ class MidiEngine:
             self._apply_channel_volume(i)
         self._update_led_all()
 
+    # ---------------------------------------------------------- Input mute (hold M)
+
+    def toggle_input_mute(self, channel_index: int) -> None:
+        """Toggle mic mute for the channel's bound app."""
+        self.input_muted[channel_index] = not self.input_muted[channel_index]
+        print(f"Channel {channel_index} input mute={self.input_muted[channel_index]}")
+        app_name = self.slider_app[channel_index]
+        if app_name:
+            self.pw.mute_input(app_name, self.input_muted[channel_index])
+        self._update_led(channel_index)
+
+    def _handle_m_press(self, channel_index: int) -> None:
+        if time.time() - self._start_time < 1.0:
+            return
+        self._m_press_time[channel_index] = time.time()
+        threading.Thread(
+            target=self._m_long_press_monitor,
+            args=(channel_index, self._m_press_time[channel_index]),
+            daemon=True,
+        ).start()
+
+    def _handle_m_release(self, channel_index: int) -> None:
+        press_time = self._m_press_time.pop(channel_index, None)
+        if press_time is None:
+            return
+        if self._m_cleared.pop(channel_index, False):
+            # Long press — mute input
+            self.toggle_input_mute(channel_index)
+        else:
+            # Short press — mute output (existing)
+            self.toggle_mute(channel_index)
+
+    def _m_long_press_monitor(self, channel_index: int, press_time: float) -> None:
+        """Same LED feedback pattern as R long-press."""
+        note = self.led_mute_base + channel_index
+
+        # Phase 1: 0–0.5s solid
+        while time.time() - press_time < 0.5:
+            if self._m_press_time.get(channel_index) != press_time:
+                return
+            time.sleep(0.05)
+
+        # Phase 2: 0.5–1s slow blink
+        while time.time() - press_time < 1.0:
+            if self._m_press_time.get(channel_index) != press_time:
+                self._update_led(channel_index)
+                return
+            self._send_led(note, True)
+            time.sleep(0.15)
+            self._send_led(note, False)
+            time.sleep(0.15)
+
+        # Phase 3: 1s+ — go solid, wait for release
+        self._m_cleared[channel_index] = True
+        self._send_led(note, True)
+
     # ------------------------------------------------------------------- Solo
 
     def toggle_solo(self, channel_index: int) -> None:
@@ -311,6 +357,15 @@ class MidiEngine:
     def slider_moved(self, channel_index: int, midi_value: int) -> None:
         self.slider_values[channel_index] = midi_value / 127.0
         self._update_led(channel_index)
+
+    # ------------------------------------------------------------------- Knob
+
+    def knob_moved(self, channel_index: int, midi_value: int) -> None:
+        """Knob controls mic/input volume for the bound app."""
+        self.knob_values[channel_index] = midi_value / 127.0
+        app_name = self.slider_app[channel_index]
+        if app_name:
+            self.pw.set_input_volume(app_name, self.knob_values[channel_index])
 
     # --------------------------------------------------------------- Volume
 
@@ -348,6 +403,17 @@ class MidiEngine:
     def _update_led_all(self) -> None:
         for i in range(self.num_channels):
             self._update_led(i)
+        self._update_transport_leds()
+
+    def _update_transport_leds(self) -> None:
+        """
+        Light all transport button LEDs if any channel has a bound app.
+        Turn them all off if no channels are bound.
+        Called on every bind/unbind.
+        """
+        any_bound = any(app is not None for app in self.slider_app)
+        for note in self.transport_led_notes:
+            self._send_led(note, any_bound)
 
     # --------------------------------------------------------------- Transport
 
@@ -358,7 +424,6 @@ class MidiEngine:
         self._run("ydotool", "key", str(keycode))
 
     def _dispatch_action(self, action: str) -> None:
-        """Execute a transport action by name (from profile JSON)."""
         if action == "playerctl_play_pause":
             self._run("playerctl", "play-pause")
         elif action == "playerctl_stop":
@@ -408,7 +473,7 @@ class MidiEngine:
         prev = self._last_value[data1]
         self._last_value[data1] = data2
 
-        # Pitch bend → sliders (nanoKONTROL2 Mackie mode)
+        # Pitch bend → sliders
         if msg_type == 0xE0 and self.slider_type == "pitchbend":
             ch = status & 0x0F
             if ch < self.num_channels:
@@ -421,19 +486,30 @@ class MidiEngine:
             mute_end = self.mute_note_base + self.num_channels - 1
 
             if data2 == 0:
-                # On release, check if this is an R button long-press
+                # Release events
                 if self.rec_note_base <= note <= rec_end:
                     self._handle_r_release(note - self.rec_note_base)
+                elif self.mute_note_base <= note <= mute_end:
+                    self._handle_m_release(note - self.mute_note_base)
                 return
 
+            # Press events
             if self.rec_note_base <= note <= rec_end:
                 self._handle_r_press(note - self.rec_note_base)
             elif self.solo_note_base <= note <= solo_end:
                 self.toggle_solo(note - self.solo_note_base)
             elif self.mute_note_base <= note <= mute_end:
-                self.toggle_mute(note - self.mute_note_base)
+                self._handle_m_press(note - self.mute_note_base)
             elif note in self.note_action:
                 self._dispatch_action(self.note_action[note])
+
+        # Control Change → knobs (CC 16-23 in Mackie mode)
+        elif msg_type == 0xB0:
+            cc = data1
+            if 16 <= cc <= 23:
+                channel_index = cc - 16
+                if channel_index < self.num_channels:
+                    self.knob_moved(channel_index, data2)
 
     def _handle_bind(self, channel_index: int) -> None:
         focused_app = self.pw.get_focused_app()
@@ -445,25 +521,9 @@ class MidiEngine:
         self.bind_slider_to_app(channel_index, focused_app)
 
     def _handle_r_press(self, channel_index: int) -> None:
-        """
-        On R press: record time and start the long-press monitor thread.
-        Ignores presses within the first 1.5s of startup to avoid acting
-        on LED echo messages the device sends back when we initialize LEDs.
-
-        Timeline:
-          0s  — pressed, LED solid (normal)
-          1s  — LED slow blink (warning: keep holding)
-          2s  — rapid flash + clear fires (while still held)
-          release before 1s — normal bind
-          release between 1-2s — normal bind, blink stops
-          release after 2s — clear already fired, ignore
-        """
-        # Ignore R presses during startup grace period (device echoes LED init)
         if time.time() - self._start_time < 1.0:
             return
-
         self._r_press_time[channel_index] = time.time()
-
         threading.Thread(
             target=self._long_press_monitor,
             args=(channel_index, self._r_press_time[channel_index]),
@@ -471,18 +531,10 @@ class MidiEngine:
         ).start()
 
     def _handle_r_release(self, channel_index: int) -> None:
-        """
-        On R release:
-        - If held ≥2s (_r_cleared set) → rapid flash 3x then clear
-        - If held <1s → normal bind
-        - If held 1–2s → normal bind, blink already stopped
-        """
         press_time = self._r_press_time.pop(channel_index, None)
         if press_time is None:
             return
-
         if self._r_cleared.pop(channel_index, False):
-            # Long press confirmed — flash 3x then clear
             note = self.led_rec_base + channel_index
             for _ in range(3):
                 self._send_led(note, True)
@@ -491,31 +543,18 @@ class MidiEngine:
                 time.sleep(0.07)
             self._clear_channel_history(channel_index)
         else:
-            # Short or medium press — normal bind
             self._handle_bind(channel_index)
 
     def _long_press_monitor(self, channel_index: int, press_time: float) -> None:
-        """
-        Background thread that drives LED feedback during R hold.
-
-        Timeline:
-          0–1s:   LED solid (normal)
-          1–2s:   LED slow blink (warning — keep holding)
-          2s+:    blink stops, LED goes solid — waiting for release
-          release after 2s: rapid flash 3x then clear fires
-        """
         note = self.led_rec_base + channel_index
 
-        # Phase 1: 0–1s — LED stays solid, wait
         while time.time() - press_time < 0.5:
             if self._r_press_time.get(channel_index) != press_time:
-                return  # Released early — let _handle_r_release do normal bind
+                return
             time.sleep(0.05)
 
-        # Phase 2: 1–2s — slow blink as warning
         while time.time() - press_time < 1.0:
             if self._r_press_time.get(channel_index) != press_time:
-                # Released between 1–2s — restore LED, normal bind
                 self._update_led(channel_index)
                 return
             self._send_led(note, True)
@@ -523,22 +562,16 @@ class MidiEngine:
             self._send_led(note, False)
             time.sleep(0.15)
 
-        # Phase 3: 2s reached — stop blinking, go solid, wait for release
-        # Mark as cleared so _handle_r_release knows to fire clear on release
         self._r_cleared[channel_index] = True
-        self._send_led(note, True)  # solid LED — "ready to clear on release"
+        self._send_led(note, True)
 
     def _clear_channel_history(self, channel_index: int) -> None:
-        """Clear all saved app history for a channel and unbind it."""
         app_name = self.slider_app[channel_index]
         old_history = self.slider_app_history[channel_index]
-
         self.slider_app[channel_index] = None
         self.slider_app_history[channel_index] = []
-
         if app_name:
             self.pw.set_volume(app_name, 1.0)
-
         self._save_bindings()
         print(f"Channel {channel_index} history cleared (was: {old_history})")
         self._update_led(channel_index)
