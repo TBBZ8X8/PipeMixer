@@ -35,6 +35,11 @@
     "solo_note_base": 8,
     "mute_note_base": 16
   },
+  "knobs": {
+    "mode":      "relative",
+    "step":      0.008,
+    "max_ticks": 8
+  },
   "sliders": {
     "type":       "pitchbend",
     "count":      8

@@ -11,6 +11,7 @@ import os
 import subprocess
 import threading
 import time
+import atexit
 
 import rtmidi
 
@@ -68,7 +69,13 @@ def _default_profile() -> dict:
             "rec_note_base": 0, "solo_note_base": 8, "mute_note_base": 16,
         },
         "sliders": {"type": "pitchbend", "count": 8},
+        "knobs": {"mode": "relative", "step": 0.008, "max_ticks": 8},
     }
+
+
+# ── Slider/knob state persistence ─────────────────────────────────────────────
+
+STATE_PATH = os.path.expanduser("~/.config/pipemixer/state.json")
 
 
 # ── ydotool key codes ─────────────────────────────────────────────────────────
@@ -104,6 +111,14 @@ class MidiEngine:
         self.knob_values  = [1.0]   * num_channels  # mic volume 0.0–1.0
         self.input_muted  = [False] * num_channels  # mic muted state
 
+        # Which knobs have a known (moved or saved) value; untouched knobs
+        # are never applied so we don't override an app's own mic level.
+        self._knob_known = [False] * num_channels
+        self._state_lock = threading.Lock()
+        self._state_timer = None
+        self._load_state()
+        atexit.register(self.save_state)
+
         # Long-press R state
         self._r_press_time: dict[int, float] = {}
         self._r_cleared:    dict[int, bool]  = {}
@@ -126,7 +141,10 @@ class MidiEngine:
         threading.Thread(target=self._deferred_rebind_loop,  daemon=True).start()
 
         self._restore_bindings()
+        # After 0.5s let the device settle, then re-apply full LED state
+        # including transport LEDs which reflect whether any channel is bound
         threading.Timer(0.5, self._update_led_all).start()
+        threading.Timer(1.0, self._update_transport_leds).start()
 
     # ----------------------------------------------------------------- Profile
 
@@ -150,6 +168,12 @@ class MidiEngine:
         self.led_mute_base = leds.get("mute_base", 16)
 
         self.slider_type = self.profile.get("sliders", {}).get("type", "pitchbend")
+
+        # Knobs: nanoKONTROL2 in Mackie mode sends relative ticks
+        knobs = self.profile.get("knobs", {})
+        self.knob_mode = knobs.get("mode", "relative")
+        self.knob_step = float(knobs.get("step", 0.008))
+        self.knob_max_ticks = int(knobs.get("max_ticks", 8))
 
         # All transport button notes — used for transport LED control
         self.transport_led_notes = [
@@ -179,6 +203,55 @@ class MidiEngine:
         print(f"Opened MIDI input:  {in_ports[in_idx]}")
         print(f"Opened MIDI output: {out_ports[out_idx]}")
 
+    # ------------------------------------------------------- Value persistence
+
+    def _load_state(self) -> None:
+        try:
+            with open(STATE_PATH) as f:
+                data = json.load(f)
+            for i, v in enumerate(data.get("sliders", [])[: self.num_channels]):
+                if isinstance(v, (int, float)):
+                    self.slider_values[i] = min(1.0, max(0.0, float(v)))
+            for i, v in enumerate(data.get("knobs", [])[: self.num_channels]):
+                if isinstance(v, (int, float)):
+                    self.knob_values[i] = min(1.0, max(0.0, float(v)))
+                    self._knob_known[i] = True
+            print("Loaded saved slider/knob positions")
+        except FileNotFoundError:
+            pass
+        except Exception as e:
+            print(f"Failed to load state: {e}")
+
+    def save_state(self) -> None:
+        with self._state_lock:
+            try:
+                os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
+                data = {
+                    "sliders": [round(v, 4) for v in self.slider_values],
+                    "knobs": [round(v, 4) if k else None
+                              for v, k in zip(self.knob_values, self._knob_known)],
+                }
+                tmp = STATE_PATH + ".tmp"
+                with open(tmp, "w") as f:
+                    json.dump(data, f)
+                os.replace(tmp, STATE_PATH)
+            except Exception as e:
+                print(f"Failed to save state: {e}")
+
+    def _schedule_state_save(self) -> None:
+        """Debounce: write 1s after the last movement."""
+        t = self._state_timer
+        if t:
+            t.cancel()
+        self._state_timer = threading.Timer(1.0, self.save_state)
+        self._state_timer.daemon = True
+        self._state_timer.start()
+
+    def _apply_knob(self, channel_index: int) -> None:
+        app_name = self.slider_app[channel_index]
+        if app_name and self._knob_known[channel_index]:
+            self.pw.set_input_volume(app_name, self.knob_values[channel_index])
+
     # --------------------------------------------------------- Binding persistence
 
     def _restore_bindings(self) -> None:
@@ -190,6 +263,7 @@ class MidiEngine:
                     print(f"Restoring channel {i} → {app_name}")
                     self.slider_app[i] = app_name
                     self._apply_channel_volume(i)
+                    self._apply_knob(i)
                     break
             else:
                 if app_list:
@@ -230,6 +304,7 @@ class MidiEngine:
         self.slider_app[channel_index] = app_name
         print(f"Channel {channel_index} bound to {app_name}")
         self._apply_channel_volume(channel_index)
+        self._apply_knob(channel_index)
         self._save_bindings()
         self._update_led_all()
 
@@ -263,7 +338,9 @@ class MidiEngine:
                         print(f"Deferred rebind: channel {i} → {app_name}")
                         self.slider_app[i] = app_name
                         self._apply_channel_volume(i)
+                        self._apply_knob(i)
                         self._update_led(i)
+                        self._update_transport_leds()
                         break
 
     # ------------------------------------------------------------------- Mute
@@ -362,10 +439,37 @@ class MidiEngine:
 
     def knob_moved(self, channel_index: int, midi_value: int) -> None:
         """Knob controls mic/input volume for the bound app."""
-        self.knob_values[channel_index] = midi_value / 127.0
-        app_name = self.slider_app[channel_index]
-        if app_name:
-            self.pw.set_input_volume(app_name, self.knob_values[channel_index])
+        if self.knob_mode == "relative":
+            # Mackie V-Pot encoding: bit 6 = direction (1 = counter-clockwise),
+            # low 6 bits = number of ticks. Large magnitudes seen at direction
+            # reversals are glitches, so they are ignored.
+            # The firmware sends 63 repeatedly at the clockwise hard stop and
+            # 127 at the counter-clockwise hard stop: use them to resync.
+            if midi_value == 63:
+                self.knob_values[channel_index] = 1.0
+                self._knob_known[channel_index] = True
+                self._apply_knob(channel_index)
+                self._schedule_state_save()
+                return
+            if midi_value == 127:
+                self.knob_values[channel_index] = 0.0
+                self._knob_known[channel_index] = True
+                self._apply_knob(channel_index)
+                self._schedule_state_save()
+                return
+            ticks = midi_value & 0x3F
+            if ticks == 0 or ticks > self.knob_max_ticks:
+                return
+            delta = ticks * self.knob_step
+            if midi_value & 0x40:
+                delta = -delta
+            new = self.knob_values[channel_index] + delta
+            self.knob_values[channel_index] = min(1.0, max(0.0, new))
+        else:
+            self.knob_values[channel_index] = midi_value / 127.0
+        self._knob_known[channel_index] = True
+        self._apply_knob(channel_index)
+        self._schedule_state_save()
 
     # --------------------------------------------------------------- Volume
 
@@ -478,6 +582,8 @@ class MidiEngine:
             ch = status & 0x0F
             if ch < self.num_channels:
                 self.slider_values[ch] = (data1 | (data2 << 7)) / 16383.0
+                if time.time() - self._start_time > 1.0:
+                    self._schedule_state_save()
 
         elif msg_type == 0x90:
             note = data1

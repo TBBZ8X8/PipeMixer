@@ -4,7 +4,7 @@ import time
 
 from pipemixer.midi.midi_engine import MidiEngine
 
-__version__ = "0.5.0"
+__version__ = "0.5.5"
 
 
 def main() -> None:

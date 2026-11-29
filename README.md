@@ -16,6 +16,8 @@ Control individual application volumes using a hardware MIDI controller — bind
 - Multi-app channel history — assign multiple apps to one channel (e.g. Minecraft and Satisfactory on the same slider), whichever is open gets bound automatically
 - Hold R for 1 second to clear a channel's history
 - Mute, solo per channel
+- Slider and knob positions are remembered across restarts (`~/.config/pipemixer/state.json`), so rebinds apply your saved volume immediately
+- Mic volume per app: each knob sets the bound app's input (microphone) volume; hold M to mute the app's mic
 - Transport buttons: play/pause, stop, prev/next track, seek (arrow keys)
 - Mute-all toggle on the transport REC button
 - LED feedback on all buttons
@@ -36,7 +38,7 @@ Install via your package manager:
 | Tool | Purpose | Arch/CachyOS | Debian/Ubuntu |
 |------|---------|--------------|---------------|
 | `wireplumber` | PipeWire control (`wpctl`) | `sudo pacman -S wireplumber` | `sudo apt install wireplumber` |
-| `kdotool` | Focus detection (KDE Wayland) | `yay -S kdotool` | build from source |
+| `kdotool` | Focus detection (KDE Wayland) | AUR (review the PKGBUILD) or `cargo install --locked kdotool` | `cargo install --locked kdotool` |
 | `xdotool` | Focus detection (X11) | `sudo pacman -S xdotool` | `sudo apt install xdotool` |
 | `playerctl` | Media control | `sudo pacman -S playerctl` | `sudo apt install playerctl` |
 | `ydotool` | Key simulation (arrow keys) | `sudo pacman -S ydotool` | `sudo apt install ydotool` |
@@ -103,7 +105,9 @@ systemctl --user stop pipemixer
 |--------|--------|
 | **R** (per channel) | Bind focused app to slider |
 | **R** (hold 1s) | Clear channel history |
-| **M** (per channel) | Mute channel |
+| **M** (per channel) | Mute channel output |
+| **M** (hold) | Mute / unmute the app's microphone |
+| **Knob** (per channel) | App microphone volume (relative encoder) |
 | **S** (per channel) | Solo channel |
 | **▶ Play** | Play / pause (playerctl) |
 | **■ Stop** | Stop (playerctl) |
@@ -112,6 +116,18 @@ systemctl --user stop pipemixer
 | **▶▶ FF** | Right arrow key |
 | **◀◀\| Prev track** | Previous track (playerctl) |
 | **\|▶▶ Next track** | Next track (playerctl) |
+
+---
+
+## Microphone knobs
+
+In Mackie mode the nanoKONTROL2 knobs are relative encoders: PipeMixer keeps the
+volume in software and re-syncs it when the knob hits either hard stop. The step
+size is `knobs.step` in the profile JSON.
+
+**Discord:** keep *Automatic Gain Control* **on** in Voice & Video → Advanced.
+With it off, Discord resets its capture stream to 100% within a second and the
+knob appears to do nothing.
 
 ---
 
@@ -198,8 +214,8 @@ rm -rf ~/.config/pipemixer
 
 ## Roadmap
 
-- [ ] v0.4.x — Installer updates, README, single-file curl install
-- [ ] v0.5.0 — `pulsectl` event-driven volume (no polling)
+- [x] v0.4.x — Installer updates, README, single-file curl install
+- [x] v0.5.x — `pulsectl` event-driven volume, mic knobs, saved slider/knob positions
 - [ ] v2.0.0 — Rust rewrite using `pipewire-rs` + `midir` (single binary, no Python)
 
 ---

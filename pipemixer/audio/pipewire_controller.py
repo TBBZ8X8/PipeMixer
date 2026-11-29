@@ -13,6 +13,7 @@ import json
 import os
 import queue
 import subprocess
+import sys
 import threading
 import time
 
@@ -172,11 +173,25 @@ class PipeWireController:
     # -------------------------------------------------------- Focus strategy init
 
     def _init_focus_strategy(self) -> FocusStrategy:
-        strategy = detect_strategy()
+        """
+        Detect the focus strategy, retrying a few times in case the
+        desktop session (e.g. KWin scripting interface) isn't fully
+        ready yet when starting via systemd at boot.
 
-        if strategy != FocusStrategy.NONE:
-            print(f"Focus detection: {get_strategy_description(strategy)}")
-            return strategy
+        Never blocks on interactive input when no TTY is attached
+        (e.g. running as a systemd service) — falls back to BEST_APP
+        or NONE automatically instead of hanging forever.
+        """
+        # Retry detection a few times — KWin/compositor scripting may not
+        # be ready in the first second after login on some systems.
+        strategy = FocusStrategy.NONE
+        for attempt in range(5):
+            strategy = detect_strategy()
+            if strategy != FocusStrategy.NONE:
+                print(f"Focus detection: {get_strategy_description(strategy)}")
+                return strategy
+            if attempt < 4:
+                time.sleep(1.0)
 
         desktop = os.environ.get("XDG_CURRENT_DESKTOP", "").lower()
         session = os.environ.get("XDG_SESSION_TYPE", "").lower()
@@ -187,11 +202,18 @@ class PipeWireController:
         else:
             print(NO_STRATEGY_MSG.format(desktop=desktop or "unknown"))
 
-        print("Would you like to use the 'best app' fallback in the meantime? [y/N]")
-        try:
-            response = input().strip().lower()
-        except EOFError:
-            response = "n"
+        # Only prompt interactively if a TTY is actually attached.
+        # Running under systemd (no TTY) must never block waiting for input.
+        if sys.stdin.isatty():
+            print("Would you like to use the 'best app' fallback in the meantime? [y/N]")
+            try:
+                response = input().strip().lower()
+            except EOFError:
+                response = "n"
+        else:
+            print("No TTY attached (running as a service) — defaulting to best-app fallback.")
+            print("Run 'pipemixer' manually in a terminal to choose a different option.")
+            response = "y"
 
         if response in ("y", "yes"):
             save_config({"allow_best_app_fallback": True})
@@ -351,7 +373,10 @@ class PipeWireController:
             matching much longer ones (e.g. "fire" vs "firefox").
         """
         def norm(s: str) -> str:
-            return s.removesuffix(".exe").strip().lower()
+            # Normalize underscores to spaces and collapse whitespace
+            # so "heat_signature" matches "heat signature"
+            s = s.removesuffix(".exe").replace("_", " ").strip().lower()
+            return " ".join(s.split())
 
         na, nb = norm(a), norm(b)
 
@@ -430,8 +455,10 @@ class PipeWireController:
 
                 match, score = self._best_match(window_name, sink_names)
                 if match:
-                    print(f"Sink match: '{window_name}' -> '{match}' (score {score})")
-                    return match.lower()
+                    import re as _re
+                    cleaned = _re.sub(r" +", " ", match).strip().lower()
+                    print(f"Sink match: '{window_name}' -> '{cleaned}' (score {score})")
+                    return cleaned
         except Exception:
             pass
 
@@ -486,11 +513,15 @@ class PipeWireController:
             print(f"pulsectl sink_input_list error: {e}")
             return []
 
-        # Pass 1: direct proplist match
+        # Pass 1: direct proplist match (strip whitespace)
+        import re as _re
+        def _clean(s: str) -> str:
+            return _re.sub(r" +", " ", s).strip().lower()
+
         matches = []
         for si in sink_inputs:
             for field in ("application.name", "node.name", "application.process.binary"):
-                if si.proplist.get(field, "").lower() == name:
+                if _clean(si.proplist.get(field, "")) == name:
                     matches.append(si)
                     break
 
@@ -511,41 +542,75 @@ class PipeWireController:
 
     def _find_source_inputs(self, app_name: str) -> list:
         """
-        Find pulsectl source input objects for app_name.
-        Source inputs are per-app mic streams (e.g. Discord's mic).
-        Uses same matching logic as _find_sink_inputs.
+        Find pulsectl source output objects for app_name.
+        Source outputs are per-app mic streams (e.g. Discord's WEBRTC VoiceEngine).
+
+        Three-pass matching:
+          1. Direct proplist name match
+          2. Fuzzy name match
+          3. Process tree PID match (handles Discord/Electron where mic
+             stream is registered as 'WEBRTC VoiceEngine' not 'discord')
         """
         name = app_name.lower()
         try:
             with self._pulse_conn() as pulse:
-                source_inputs = pulse.source_input_list()
+                source_outputs = pulse.source_output_list()
         except Exception as e:
-            print(f"pulsectl source_input_list error: {e}")
+            print(f"pulsectl source_output_list error: {e}")
             return []
 
+        # Pass 1: direct name match (strip whitespace from proplist values)
+        import re as _re
+        def clean(s: str) -> str:
+            return _re.sub(r' +', ' ', s).strip().lower()
+
         matches = []
-
-        # Pass 1: direct proplist name match
-        for si in source_inputs:
+        for so in source_outputs:
             for field in ("application.name", "node.name", "application.process.binary"):
-                if si.proplist.get(field, "").lower() == name:
-                    matches.append(si)
+                if clean(so.proplist.get(field, "")) == name:
+                    matches.append(so)
                     break
-
         if matches:
             return matches
 
-        # Pass 2: wpctl node ID -> client.id
-        node_ids = set(self.node_cache.get(name, []))
-        for si in source_inputs:
-            if si.proplist.get("client.id", "") in node_ids:
-                matches.append(si)
+        # Pass 2: fuzzy name match
+        candidates = [(so.proplist.get(f, ""), so)
+                      for so in source_outputs
+                      for f in ("application.name", "node.name")
+                      if so.proplist.get(f, "")]
+        best, score = self._best_match(name, [c[0] for c in candidates])
+        if best:
+            matches = [so for val, so in candidates if val == best]
+            if matches:
+                print(f"Source fuzzy match: '{name}' -> '{best}' (score {score})")
+                return matches
+
+        # Pass 3: process tree PID match
+        # Handles Discord where mic PID is a child of the Discord process
+        for so in source_outputs:
+            pid_str = so.proplist.get("application.process.id", "")
+            if not pid_str:
+                continue
+            try:
+                for proc in psutil.process_iter(["name", "pid"]):
+                    try:
+                        proc_name = (proc.info["name"] or "").lower().removesuffix(".exe")
+                        if self._score_match(name, proc_name) >= self.MATCH_THRESHOLD:
+                            tree = self._get_process_tree(str(proc.info["pid"]))
+                            if pid_str in tree:
+                                print(f"Source PID tree match: '{name}' -> PID {pid_str}")
+                                matches.append(so)
+                                break
+                    except (psutil.NoSuchProcess, psutil.AccessDenied):
+                        continue
+            except Exception:
+                continue
 
         return matches
 
     def set_input_volume(self, app_name: str, volume: float) -> None:
         """Set mic/input volume for app_name. Silently skips if no mic stream."""
-        if abs(self.last_input_values.get(app_name, -1) - volume) < 0.01:
+        if abs(self.last_input_values.get(app_name, -1) - volume) < 0.004:
             return
         self.last_input_values[app_name] = volume
         self._apply_input_volume_by_name(app_name, volume)
@@ -556,7 +621,7 @@ class PipeWireController:
             with self._pulse_conn() as pulse:
                 targets = self._find_source_inputs(app_name)
                 target_ids = {si.index for si in targets}
-                fresh = pulse.source_input_list()
+                fresh = pulse.source_output_list()
                 for si in fresh:
                     if si.index in target_ids:
                         pulse.mute(si, muted)
@@ -571,7 +636,7 @@ class PipeWireController:
         try:
             with self._pulse_conn() as pulse:
                 target_ids = {si.index for si in targets}
-                fresh = pulse.source_input_list()
+                fresh = pulse.source_output_list()
                 for si in fresh:
                     if si.index in target_ids:
                         pulse.volume_set_all_chans(si, volume)

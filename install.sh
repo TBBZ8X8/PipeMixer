@@ -6,7 +6,7 @@
 set -e
 
 REPO="https://github.com/TBBZ8X8/PipeMixer"
-PIPEMIXER_VERSION="0.4.2"
+PIPEMIXER_VERSION="0.5.5"
 
 # ── Colours ──────────────────────────────────────────────────────────────────
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
@@ -67,8 +67,7 @@ pkg_name() {
             esac ;;
         kdotool)
             case "$DISTRO" in
-                *arch*)   echo "kdotool" ;;
-                *)        echo "" ;;
+                *)        echo "" ;;  # not in official repos on any distro
             esac ;;
         playerctl) echo "playerctl" ;;
         ydotool)   echo "ydotool" ;;
@@ -97,7 +96,9 @@ check_and_install() {
     if [ -z "$pkg" ]; then
         warn "$cmd not available via package manager on this distro."
         if [ "$logical" = "kdotool" ]; then
-            warn "Install kdotool manually: cargo install kdotool"
+            warn "Install kdotool manually (it is not in the official repos):"
+            warn "  - from source:  cargo install --locked kdotool"
+            warn "  - Arch (AUR):   review the PKGBUILD first (source URL, sha256, no install script)"
             warn "Focus detection will fall back to name matching without it."
         fi
         return 0

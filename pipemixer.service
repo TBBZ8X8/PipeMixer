@@ -1,13 +1,15 @@
 [Unit]
 Description=PipeMixer — MIDI per-app volume mixer
-After=pipewire.service wireplumber.service
+After=pipewire.service wireplumber.service graphical-session.target
+Wants=graphical-session.target
 
 [Service]
-Environment=PYTHONUNBUFFERED=1
 Type=simple
+ExecStartPre=/bin/sleep 3
 ExecStart=%h/.local/bin/pipemixer
 Restart=on-failure
 RestartSec=3
+Environment=PYTHONUNBUFFERED=1
 
 [Install]
 WantedBy=default.target
