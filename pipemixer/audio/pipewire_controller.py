@@ -12,6 +12,7 @@ layer), so this is still talking to PipeWire under the hood.
 import json
 import os
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -75,6 +76,18 @@ class PipeWireController:
             return
         self.last_values[app_name] = volume
         self._apply_volume_by_name(app_name, volume)
+
+    def release(self, app_name: str) -> None:
+        """Restore full volume once and stop managing app_name.
+
+        Unlike set_volume(app, 1.0), this forgets the app so the periodic
+        re-apply loop no longer overrides changes made elsewhere (e.g. pavucontrol).
+        """
+        self._apply_volume_by_name(app_name, 1.0)
+        self.last_values.pop(app_name, None)
+        if app_name in self.last_input_values:
+            self._apply_input_volume_by_name(app_name, 1.0)
+            self.last_input_values.pop(app_name, None)
 
     def get_apps(self) -> list[str]:
         self._refresh_nodes()
@@ -149,12 +162,24 @@ class PipeWireController:
             return True
 
         # Fall back to process check
-        name = app_name.lower().removesuffix(".exe")
+        def norm(x: str) -> str:
+            x = x.lower().removesuffix(".exe").replace("_", " ")
+            return " ".join(x.split())
+
+        name = norm(app_name)
+        if not name:
+            return False
         try:
-            for proc in psutil.process_iter(["name", "exe"]):
+            for proc in psutil.process_iter(["name"]):
                 try:
-                    proc_name = (proc.info["name"] or "").lower().removesuffix(".exe")
-                    if name == proc_name or name in proc_name or proc_name in name:
+                    proc_name = norm(proc.info["name"] or "")
+                    if not proc_name:
+                        continue
+                    if name == proc_name:
+                        return True
+                    # Tolerate partial names, but never for very short ones
+                    if len(proc_name) >= 5 and len(name) >= 5 and (
+                            name in proc_name or proc_name in name):
                         return True
                 except (psutil.NoSuchProcess, psutil.AccessDenied):
                     continue
@@ -455,8 +480,7 @@ class PipeWireController:
 
                 match, score = self._best_match(window_name, sink_names)
                 if match:
-                    import re as _re
-                    cleaned = _re.sub(r" +", " ", match).strip().lower()
+                    cleaned = re.sub(r" +", " ", match).strip().lower()
                     print(f"Sink match: '{window_name}' -> '{cleaned}' (score {score})")
                     return cleaned
         except Exception:
@@ -514,9 +538,8 @@ class PipeWireController:
             return []
 
         # Pass 1: direct proplist match (strip whitespace)
-        import re as _re
         def _clean(s: str) -> str:
-            return _re.sub(r" +", " ", s).strip().lower()
+            return re.sub(r" +", " ", s).strip().lower()
 
         matches = []
         for si in sink_inputs:
@@ -560,9 +583,8 @@ class PipeWireController:
             return []
 
         # Pass 1: direct name match (strip whitespace from proplist values)
-        import re as _re
         def clean(s: str) -> str:
-            return _re.sub(r' +', ' ', s).strip().lower()
+            return re.sub(r' +', ' ', s).strip().lower()
 
         matches = []
         for so in source_outputs:
@@ -701,7 +723,10 @@ class PipeWireController:
         Volume application is now event-driven via _pulse_event_loop.
         """
         while self.running:
-            self._refresh_nodes()
+            try:
+                self._refresh_nodes()
+            except Exception as e:
+                print(f"Node refresh error: {e}")
             time.sleep(self.poll_interval)
 
     def _pulse_event_loop(self) -> None:
@@ -750,7 +775,10 @@ class PipeWireController:
             if not self.running:
                 break
 
-            for app_name, volume in list(self.last_values.items()):
-                self._apply_volume_by_name(app_name, volume)
-            for app_name, volume in list(self.last_input_values.items()):
-                self._apply_input_volume_by_name(app_name, volume)
+            try:
+                for app_name, volume in list(self.last_values.items()):
+                    self._apply_volume_by_name(app_name, volume)
+                for app_name, volume in list(self.last_input_values.items()):
+                    self._apply_input_volume_by_name(app_name, volume)
+            except Exception as e:
+                print(f"Volume apply error: {e}")

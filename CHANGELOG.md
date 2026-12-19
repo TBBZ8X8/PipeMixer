@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.6
+- Installer: prompts now read from the keyboard under `curl | bash`; no longer overwrites a customised profile
+- Fix `re` never imported (crashed fuzzy name matching for prefix names)
+- Background loops log and keep running on errors; ignore non-3-byte MIDI messages
+- Unbinding now releases the app (volume restored once, then left alone) and is not undone by deferred rebind
+- `is_app_running`: normalised matching, no empty/short-name false positives
+- Mute-all no longer clears individually muted channels
+- Add unit tests (`pytest tests`) for name scoring and knob decoding
+
 ## 0.5.5
 - Mic knobs: decode nanoKONTROL2 relative encoders; resync to 0%/100% on the firmware's end-stop signals (63 / 127)
 ## 0.5.3

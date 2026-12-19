@@ -6,7 +6,17 @@
 set -e
 
 REPO="https://github.com/TBBZ8X8/PipeMixer"
-PIPEMIXER_VERSION="0.5.5"
+PIPEMIXER_VERSION="0.5.6"
+
+# Read answers from the keyboard even when the script itself is piped (curl | bash).
+# With no terminal at all, the answer is empty and each prompt falls back to its default.
+prompt() {
+    if [ -r /dev/tty ]; then
+        read -rp "$1" "$2" < /dev/tty || printf -v "$2" ''
+    else
+        printf -v "$2" ''
+    fi
+}
 
 # ── Colours ──────────────────────────────────────────────────────────────────
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
@@ -105,9 +115,9 @@ check_and_install() {
     fi
 
     if [ "$required" = "true" ]; then
-        read -rp "  $cmd is required. Install $pkg? [Y/n] " response
+        prompt "  $cmd is required. Install $pkg? [Y/n] " response
     else
-        read -rp "  $cmd recommended for full functionality. Install $pkg? [Y/n] " response
+        prompt "  $cmd recommended for full functionality. Install $pkg? [Y/n] " response
     fi
 
     case "$response" in
@@ -164,7 +174,7 @@ echo "    2. Hold SET + MARKER ▶ simultaneously"
 echo "    3. While holding both, plug the USB cable back in"
 echo "    4. Release the buttons"
 echo ""
-read -rp "  Is your nanoKONTROL2 in Mackie mode? [y/N] " mk_response
+prompt "  Is your nanoKONTROL2 in Mackie mode? [y/N] " mk_response
 case "$mk_response" in
     [yY]*) success "Mackie mode confirmed" ;;
     *)
@@ -209,7 +219,7 @@ esac
 if ! python3 -c "import rtmidi" &>/dev/null 2>&1; then
     ALSA_PKG=$(pkg_name alsa-dev)
     if ! pkg-config --exists alsa &>/dev/null 2>&1; then
-        read -rp "  ALSA headers needed to build python-rtmidi. Install $ALSA_PKG? [Y/n] " response
+        prompt "  ALSA headers needed to build python-rtmidi. Install $ALSA_PKG? [Y/n] " response
         case "$response" in
             [nN]*) warn "Skipping — python-rtmidi may fail to install." ;;
             *)     pkg_install "$ALSA_PKG" ;;
@@ -233,7 +243,8 @@ fi
 
 # Copy profile to user config so it survives pipx updates
 mkdir -p "$HOME/.config/pipemixer/profiles"
-cp "$INSTALL_DIR/profiles/nanokontrol2_mackie.json" "$HOME/.config/pipemixer/profiles/"
+# Don't overwrite a profile the user may have customised
+cp -n "$INSTALL_DIR/profiles/nanokontrol2_mackie.json" "$HOME/.config/pipemixer/profiles/" || true
 success "Profile installed to ~/.config/pipemixer/profiles/"
 
 echo ""

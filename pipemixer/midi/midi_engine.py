@@ -83,6 +83,27 @@ KEY_LEFT  = 105
 KEY_RIGHT = 106
 
 
+def decode_relative_knob(value: int, current: float, step: float, max_ticks: int = 8):
+    """Decode one Mackie V-Pot message into a new 0.0-1.0 volume.
+
+    Bit 6 = direction (1 = counter-clockwise), low 6 bits = tick count.
+    The firmware sends 63 repeatedly at the clockwise hard stop and 127 at the
+    counter-clockwise hard stop, so those snap to 1.0 / 0.0 (resync).
+    Returns None for messages that should be ignored.
+    """
+    if value == 63:
+        return 1.0
+    if value == 127:
+        return 0.0
+    ticks = value & 0x3F
+    if ticks == 0 or ticks > max_ticks:
+        return None
+    delta = ticks * step
+    if value & 0x40:
+        delta = -delta
+    return min(1.0, max(0.0, current + delta))
+
+
 class MidiEngine:
 
     def __init__(
@@ -120,6 +141,9 @@ class MidiEngine:
         atexit.register(self.save_state)
 
         # Long-press R state
+        # Apps the user unbound by hand: don't auto-rebind until the app closes
+        self._manual_unbound: list[set] = [set() for _ in range(num_channels)]
+
         self._r_press_time: dict[int, float] = {}
         self._r_cleared:    dict[int, bool]  = {}
         self._start_time: float = time.time()
@@ -281,7 +305,8 @@ class MidiEngine:
         if current == app_name:
             print(f"Channel {channel_index} unbound from {app_name}")
             self.slider_app[channel_index] = None
-            self.pw.set_volume(app_name, 1.0)
+            self.pw.release(app_name)
+            self._manual_unbound[channel_index].add(app_name)
             self._update_led_all()
             return
 
@@ -301,6 +326,8 @@ class MidiEngine:
         if app_name not in self.slider_app_history[channel_index]:
             self.slider_app_history[channel_index].append(app_name)
 
+        for sup in self._manual_unbound:
+            sup.discard(app_name)
         self.slider_app[channel_index] = app_name
         print(f"Channel {channel_index} bound to {app_name}")
         self._apply_channel_volume(channel_index)
@@ -312,12 +339,15 @@ class MidiEngine:
 
     def _auto_unbind_loop(self) -> None:
         while True:
-            for i, app_name in enumerate(self.slider_app):
-                if app_name and not self.pw.is_app_running(app_name):
-                    print(f"Channel {i} auto-unbinding {app_name} (app closed)")
-                    self.slider_app[i] = None
-                    self.pw.set_volume(app_name, 1.0)
-                    self._update_led(i)
+            try:
+                for i, app_name in enumerate(self.slider_app):
+                    if app_name and not self.pw.is_app_running(app_name):
+                        print(f"Channel {i} auto-unbinding {app_name} (app closed)")
+                        self.slider_app[i] = None
+                        self.pw.release(app_name)
+                        self._update_led(i)
+            except Exception as e:
+                print(f"Auto-unbind error: {e}")
             time.sleep(2.0)
 
     # ---------------------------------------------------- Deferred rebind loop
@@ -325,23 +355,35 @@ class MidiEngine:
     def _deferred_rebind_loop(self) -> None:
         while True:
             time.sleep(3.0)
-            active_apps = self.pw.get_apps()
-            for i, app_list in enumerate(self.slider_app_history):
-                if self.slider_app[i] is not None:
+            try:
+                self._deferred_rebind_once()
+            except Exception as e:
+                print(f"Deferred rebind error: {e}")
+
+    def _deferred_rebind_once(self) -> None:
+        active_apps = self.pw.get_apps()
+        for suppressed in self._manual_unbound:
+            # forget the suppression once the app has really quit
+            for app in [a for a in suppressed if not self.pw.is_app_running(a)]:
+                suppressed.discard(app)
+        for i, app_list in enumerate(self.slider_app_history):
+            if self.slider_app[i] is not None:
+                continue
+            for app_name in app_list:
+                if app_name in self._manual_unbound[i]:
                     continue
-                for app_name in app_list:
-                    if (app_name in active_apps
-                            and app_name not in self.pw.IGNORE_APPS
-                            and not app_name.startswith("output_")
-                            and not app_name.startswith("input_")
-                            and not app_name.startswith("monitor_")):
-                        print(f"Deferred rebind: channel {i} → {app_name}")
-                        self.slider_app[i] = app_name
-                        self._apply_channel_volume(i)
-                        self._apply_knob(i)
-                        self._update_led(i)
-                        self._update_transport_leds()
-                        break
+                if (app_name in active_apps
+                        and app_name not in self.pw.IGNORE_APPS
+                        and not app_name.startswith("output_")
+                        and not app_name.startswith("input_")
+                        and not app_name.startswith("monitor_")):
+                    print(f"Deferred rebind: channel {i} → {app_name}")
+                    self.slider_app[i] = app_name
+                    self._apply_channel_volume(i)
+                    self._apply_knob(i)
+                    self._update_led(i)
+                    self._update_transport_leds()
+                    break
 
     # ------------------------------------------------------------------- Mute
 
@@ -355,7 +397,6 @@ class MidiEngine:
         self._all_muted = not self._all_muted
         print(f"Mute all = {self._all_muted}")
         for i in range(self.num_channels):
-            self.slider_muted[i] = self._all_muted
             self._apply_channel_volume(i)
         self._update_led_all()
 
@@ -440,31 +481,12 @@ class MidiEngine:
     def knob_moved(self, channel_index: int, midi_value: int) -> None:
         """Knob controls mic/input volume for the bound app."""
         if self.knob_mode == "relative":
-            # Mackie V-Pot encoding: bit 6 = direction (1 = counter-clockwise),
-            # low 6 bits = number of ticks. Large magnitudes seen at direction
-            # reversals are glitches, so they are ignored.
-            # The firmware sends 63 repeatedly at the clockwise hard stop and
-            # 127 at the counter-clockwise hard stop: use them to resync.
-            if midi_value == 63:
-                self.knob_values[channel_index] = 1.0
-                self._knob_known[channel_index] = True
-                self._apply_knob(channel_index)
-                self._schedule_state_save()
+            new = decode_relative_knob(
+                midi_value, self.knob_values[channel_index],
+                self.knob_step, self.knob_max_ticks)
+            if new is None:
                 return
-            if midi_value == 127:
-                self.knob_values[channel_index] = 0.0
-                self._knob_known[channel_index] = True
-                self._apply_knob(channel_index)
-                self._schedule_state_save()
-                return
-            ticks = midi_value & 0x3F
-            if ticks == 0 or ticks > self.knob_max_ticks:
-                return
-            delta = ticks * self.knob_step
-            if midi_value & 0x40:
-                delta = -delta
-            new = self.knob_values[channel_index] + delta
-            self.knob_values[channel_index] = min(1.0, max(0.0, new))
+            self.knob_values[channel_index] = new
         else:
             self.knob_values[channel_index] = midi_value / 127.0
         self._knob_known[channel_index] = True
@@ -478,7 +500,7 @@ class MidiEngine:
         if not app_name:
             return
         base = self.slider_values[channel_index]
-        if self.slider_muted[channel_index]:
+        if self.slider_muted[channel_index] or self._all_muted:
             volume = 0.0
         elif any(self.slider_soloed):
             volume = base if self.slider_soloed[channel_index] else 0.0
@@ -502,7 +524,7 @@ class MidiEngine:
     def _update_led(self, channel_index: int) -> None:
         self._send_led(self.led_rec_base  + channel_index, self.slider_app[channel_index] is not None)
         self._send_led(self.led_solo_base + channel_index, self.slider_soloed[channel_index])
-        self._send_led(self.led_mute_base + channel_index, self.slider_muted[channel_index])
+        self._send_led(self.led_mute_base + channel_index, self.slider_muted[channel_index] or self._all_muted)
 
     def _update_led_all(self) -> None:
         for i in range(self.num_channels):
@@ -557,18 +579,24 @@ class MidiEngine:
                 if not msg:
                     break
                 data, _ = msg
-                self._handle_midi_message(data)
+                try:
+                    self._handle_midi_message(data)
+                except Exception as e:
+                    print(f"MIDI handler error: {e}")
             now = time.time()
             if now - last_tick >= 0.016:
                 last_tick = now
-                for i in range(self.num_channels):
-                    self._apply_channel_volume(i)
+                try:
+                    for i in range(self.num_channels):
+                        self._apply_channel_volume(i)
+                except Exception as e:
+                    print(f"Volume frame error: {e}")
             time.sleep(0.0005)
 
     # -------------------------------------------------------------- Handler
 
     def _handle_midi_message(self, data: list[int]) -> None:
-        if len(data) < 3:
+        if len(data) != 3:
             return
 
         status, data1, data2 = data
@@ -677,7 +705,7 @@ class MidiEngine:
         self.slider_app[channel_index] = None
         self.slider_app_history[channel_index] = []
         if app_name:
-            self.pw.set_volume(app_name, 1.0)
+            self.pw.release(app_name)
         self._save_bindings()
         print(f"Channel {channel_index} history cleared (was: {old_history})")
         self._update_led(channel_index)
