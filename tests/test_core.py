@@ -64,3 +64,21 @@ def test_end_stop_signals_resync():
 def test_other_large_values_ignored():
     assert decode_relative_knob(20, 0.5, STEP) is None
     assert decode_relative_knob(0, 0.5, STEP) is None
+
+
+# ── mic mute bookkeeping ─────────────────────────────────────────────────────
+
+def test_input_mute_is_remembered_and_released(pw):
+    pw.last_values = {}
+    pw.last_input_values = {}
+    pw.last_input_muted = set()
+    calls = []
+    pw._apply_input_mute = lambda app, muted: calls.append((app, muted))
+    pw._apply_volume_by_name = lambda app, vol: None
+
+    pw.set_input_mute("discord", True)
+    assert "discord" in pw.last_input_muted
+
+    pw.release("discord")  # unbinding must unmute and forget
+    assert "discord" not in pw.last_input_muted
+    assert calls == [("discord", True), ("discord", False)]

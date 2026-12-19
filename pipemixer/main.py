@@ -8,7 +8,7 @@ try:
     from importlib.metadata import version as _version
     __version__ = _version("pipemixer")
 except Exception:
-    __version__ = "0.5.6"
+    __version__ = "0.5.7"
 
 
 def main() -> None:

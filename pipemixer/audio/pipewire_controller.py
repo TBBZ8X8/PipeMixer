@@ -44,6 +44,7 @@ class PipeWireController:
     def __init__(self, poll_interval: float = 0.5):
         self.last_values: dict[str, float] = {}
         self.last_input_values: dict[str, float] = {}
+        self.last_input_muted: set[str] = set()   # apps whose mic must stay muted
         self.node_cache: dict[str, list[str]] = {}
         self.poll_interval = poll_interval
         self.running = True
@@ -88,6 +89,9 @@ class PipeWireController:
         if app_name in self.last_input_values:
             self._apply_input_volume_by_name(app_name, 1.0)
             self.last_input_values.pop(app_name, None)
+        if app_name in self.last_input_muted:
+            self.last_input_muted.discard(app_name)
+            self._apply_input_mute(app_name, False)
 
     def get_apps(self) -> list[str]:
         self._refresh_nodes()
@@ -637,7 +641,19 @@ class PipeWireController:
         self.last_input_values[app_name] = volume
         self._apply_input_volume_by_name(app_name, volume)
 
-    def mute_input(self, app_name: str, muted: bool) -> None:
+    def set_input_mute(self, app_name: str, muted: bool) -> None:
+        """Mute/unmute the app's mic and keep it that way.
+
+        A muted app is remembered and re-muted by the periodic apply loop, so the
+        mute also holds when the app's mic stream appears later (e.g. joining a call).
+        """
+        if muted:
+            self.last_input_muted.add(app_name)
+        else:
+            self.last_input_muted.discard(app_name)
+        self._apply_input_mute(app_name, muted)
+
+    def _apply_input_mute(self, app_name: str, muted: bool) -> None:
         """Mute or unmute the mic input stream for app_name."""
         try:
             with self._pulse_conn() as pulse:
@@ -780,5 +796,7 @@ class PipeWireController:
                     self._apply_volume_by_name(app_name, volume)
                 for app_name, volume in list(self.last_input_values.items()):
                     self._apply_input_volume_by_name(app_name, volume)
+                for app_name in list(self.last_input_muted):
+                    self._apply_input_mute(app_name, True)
             except Exception as e:
                 print(f"Volume apply error: {e}")

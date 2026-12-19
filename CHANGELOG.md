@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.5.7
+- Mic mute (hold M) is saved and restored across restarts and rebinds, and holds when the app's mic stream appears later
+
 ## 0.5.6
 - Installer: prompts now read from the keyboard under `curl | bash`; no longer overwrites a customised profile
 - Fix `re` never imported (crashed fuzzy name matching for prefix names)

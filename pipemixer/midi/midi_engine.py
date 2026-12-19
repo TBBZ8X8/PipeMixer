@@ -240,6 +240,9 @@ class MidiEngine:
                 if isinstance(v, (int, float)):
                     self.knob_values[i] = min(1.0, max(0.0, float(v)))
                     self._knob_known[i] = True
+            muted = data.get("input_muted", [])
+            for i, v in enumerate(muted[: self.num_channels]):
+                self.input_muted[i] = bool(v)
             print("Loaded saved slider/knob positions")
         except FileNotFoundError:
             pass
@@ -254,6 +257,7 @@ class MidiEngine:
                     "sliders": [round(v, 4) for v in self.slider_values],
                     "knobs": [round(v, 4) if k else None
                               for v, k in zip(self.knob_values, self._knob_known)],
+                    "input_muted": list(self.input_muted),
                 }
                 tmp = STATE_PATH + ".tmp"
                 with open(tmp, "w") as f:
@@ -273,8 +277,12 @@ class MidiEngine:
 
     def _apply_knob(self, channel_index: int) -> None:
         app_name = self.slider_app[channel_index]
-        if app_name and self._knob_known[channel_index]:
+        if not app_name:
+            return
+        if self._knob_known[channel_index]:
             self.pw.set_input_volume(app_name, self.knob_values[channel_index])
+        if self.input_muted[channel_index]:
+            self.pw.set_input_mute(app_name, True)
 
     # --------------------------------------------------------- Binding persistence
 
@@ -408,7 +416,8 @@ class MidiEngine:
         print(f"Channel {channel_index} input mute={self.input_muted[channel_index]}")
         app_name = self.slider_app[channel_index]
         if app_name:
-            self.pw.mute_input(app_name, self.input_muted[channel_index])
+            self.pw.set_input_mute(app_name, self.input_muted[channel_index])
+        self._schedule_state_save()
         self._update_led(channel_index)
 
     def _handle_m_press(self, channel_index: int) -> None:
