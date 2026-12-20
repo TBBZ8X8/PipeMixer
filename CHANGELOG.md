@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.5.8
+- Unbinding an app no longer unmutes its mic; clearing a channel's history resets that channel's mic-mute flag
+
 ## 0.5.7
 - Mic mute (hold M) is saved and restored across restarts and rebinds, and holds when the app's mic stream appears later
 

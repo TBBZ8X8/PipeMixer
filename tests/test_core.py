@@ -68,7 +68,7 @@ def test_other_large_values_ignored():
 
 # ── mic mute bookkeeping ─────────────────────────────────────────────────────
 
-def test_input_mute_is_remembered_and_released(pw):
+def test_release_never_unmutes_the_mic(pw):
     pw.last_values = {}
     pw.last_input_values = {}
     pw.last_input_muted = set()
@@ -79,6 +79,6 @@ def test_input_mute_is_remembered_and_released(pw):
     pw.set_input_mute("discord", True)
     assert "discord" in pw.last_input_muted
 
-    pw.release("discord")  # unbinding must unmute and forget
+    pw.release("discord")  # unbinding must stop managing, but never unmute
     assert "discord" not in pw.last_input_muted
-    assert calls == [("discord", True), ("discord", False)]
+    assert calls == [("discord", True)]

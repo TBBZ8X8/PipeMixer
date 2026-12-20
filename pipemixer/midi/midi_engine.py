@@ -713,6 +713,10 @@ class MidiEngine:
         old_history = self.slider_app_history[channel_index]
         self.slider_app[channel_index] = None
         self.slider_app_history[channel_index] = []
+        # A cleared channel starts fresh; the app's stream itself stays muted
+        # until it exits, so nothing goes live by clearing.
+        self.input_muted[channel_index] = False
+        self._schedule_state_save()
         if app_name:
             self.pw.release(app_name)
         self._save_bindings()

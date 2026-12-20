@@ -89,9 +89,9 @@ class PipeWireController:
         if app_name in self.last_input_values:
             self._apply_input_volume_by_name(app_name, 1.0)
             self.last_input_values.pop(app_name, None)
-        if app_name in self.last_input_muted:
-            self.last_input_muted.discard(app_name)
-            self._apply_input_mute(app_name, False)
+        # Stop managing the mic mute but never unmute it here: unbinding an app
+        # must not make a muted mic live. Only an explicit M-hold changes mute.
+        self.last_input_muted.discard(app_name)
 
     def get_apps(self) -> list[str]:
         self._refresh_nodes()

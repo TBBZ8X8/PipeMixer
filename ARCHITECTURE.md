@@ -77,7 +77,7 @@ When goals conflict, earlier ones win.
 - Each channel keeps a history of apps; the first running one binds automatically at startup and when it appears later (deferred rebind).
 - Manually unbound apps are not rebound until they have quit.
 - Holding R clears the channel's history: LED solid for 0.5 s, slow blink until 1.0 s, solid; on release flash 3×, then clear. Ignore presses during the first second after startup or after reconnecting to the device (LED echo from the device).
-- Mic mute (hold M) is saved and re-applied after a restart or rebind: a mic that comes back live unexpectedly is the worse surprise. *(Implemented in Python 0.5.7.)*
+- Mic mute (hold M) is saved and re-applied after a restart or rebind: a mic that comes back live unexpectedly is the worse surprise. Unbinding or releasing an app never unmutes its mic. Apply the mute when a new mic stream for a bound app appears (event-driven), not on a timer; the Python version re-asserts it every couple of seconds as a stopgap. The flag is per channel (matching sliders and knobs) and there is no LED for it. *(Implemented in Python 0.5.7/0.5.8.)*
 - Auto-unbind when the process quits (a process check, not audio activity — paused apps stay bound).
 - Unbinding or auto-unbinding **releases** the app: set 100% once, then stop managing it.
 
