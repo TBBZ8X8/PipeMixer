@@ -301,14 +301,14 @@ class PipeWireController:
             for _ in range(10):
                 result = subprocess.run(
                     ["ps", "-o", "ppid=", "-p", current],
-                    capture_output=True, text=True,
+                    capture_output=True, text=True, timeout=2,
                 )
                 ppid = result.stdout.strip()
                 if not ppid or ppid == "0" or ppid == current:
                     break
                 name_result = subprocess.run(
                     ["ps", "-o", "comm=", "-p", ppid],
-                    capture_output=True, text=True,
+                    capture_output=True, text=True, timeout=2,
                 )
                 name = name_result.stdout.strip().lower()
                 ancestors.append((ppid, name))
@@ -324,7 +324,7 @@ class PipeWireController:
             for target_pid in (root_pid, pid):
                 result = subprocess.run(
                     ["ps", "--ppid", target_pid, "-o", "pid="],
-                    capture_output=True, text=True,
+                    capture_output=True, text=True, timeout=2,
                 )
                 for p in result.stdout.split():
                     pids.add(p.strip())
@@ -498,9 +498,13 @@ class PipeWireController:
     # normalised name list that we use to populate the cache.
 
     def _refresh_nodes(self) -> None:
-        result = subprocess.run(
-            ["wpctl", "status"], capture_output=True, text=True,
-        )
+        try:
+            result = subprocess.run(
+                ["wpctl", "status"], capture_output=True, text=True, timeout=5,
+            )
+        except (subprocess.TimeoutExpired, FileNotFoundError) as e:
+            print(f"wpctl status failed: {e}")
+            return  # keep the previous node cache
         new_cache: dict[str, list[str]] = {}
         for line in result.stdout.splitlines():
             line = line.strip()

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.10
+- Logs are line-buffered, so messages reach the journal immediately (before, block buffering delayed them until exit, and `os._exit` on controller loss discarded them)
+- Installer's generated service now matches the tested unit (waits for the graphical session, 3 s delay)
+
+## 0.5.9
+- Every `subprocess.run` now has a timeout (`wpctl status`, `ps`); `which` replaced by `shutil.which`. A hung command can no longer freeze a thread
+- MIDI device selection: never falls back to "port 1". If no matching controller is found, wait and retry (logging once) instead of crashing or opening another device
+- If the controller is unplugged while running, save state and exit with an error so systemd restarts the service, which then waits for the device
+- Tests for port selection
+
 ## 0.5.8
 - Unbinding an app no longer unmutes its mic; clearing a channel's history resets that channel's mic-mute flag
 

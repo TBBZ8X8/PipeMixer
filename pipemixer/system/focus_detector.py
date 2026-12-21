@@ -15,6 +15,7 @@ initialised by PipeWireController and called by get_focused_app().
 
 import json
 import os
+import shutil
 import subprocess
 from enum import Enum, auto
 
@@ -41,9 +42,7 @@ def detect_strategy() -> FocusStrategy:
     wayland = os.environ.get("WAYLAND_DISPLAY", "")
 
     def has(cmd: str) -> bool:
-        return subprocess.run(
-            ["which", cmd], capture_output=True
-        ).returncode == 0
+        return shutil.which(cmd) is not None
 
     # KDE Wayland
     if "kde" in desktop and (wayland or session == "wayland"):

@@ -6,7 +6,7 @@
 set -e
 
 REPO="https://github.com/TBBZ8X8/PipeMixer"
-PIPEMIXER_VERSION="0.5.6"
+PIPEMIXER_VERSION="0.5.10"
 
 # Read answers from the keyboard even when the script itself is piped (curl | bash).
 # With no terminal at all, the answer is empty and each prompt falls back to its default.
@@ -283,10 +283,12 @@ mkdir -p "$SERVICE_DIR"
 cat > "$SERVICE_DIR/pipemixer.service" << SERVICE
 [Unit]
 Description=PipeMixer — MIDI per-app volume mixer
-After=pipewire.service wireplumber.service
+After=pipewire.service wireplumber.service graphical-session.target
+Wants=graphical-session.target
 
 [Service]
 Type=simple
+ExecStartPre=/bin/sleep 3
 ExecStart=$HOME/.local/bin/pipemixer
 Restart=on-failure
 RestartSec=3

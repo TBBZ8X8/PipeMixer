@@ -1,7 +1,7 @@
 import pytest
 
 from pipemixer.audio.pipewire_controller import PipeWireController
-from pipemixer.midi.midi_engine import decode_relative_knob
+from pipemixer.midi.midi_engine import decode_relative_knob, find_port_index
 
 
 @pytest.fixture
@@ -82,3 +82,15 @@ def test_release_never_unmutes_the_mic(pw):
     pw.release("discord")  # unbinding must stop managing, but never unmute
     assert "discord" not in pw.last_input_muted
     assert calls == [("discord", True)]
+
+
+# ── MIDI port selection ──────────────────────────────────────────────────────
+
+def test_find_port_matches_by_name():
+    ports = ["Midi Through:Midi Through Port-0 14:0", "nanoKONTROL2:nanoKONTROL2 _ CTRL 16:0"]
+    assert find_port_index(ports, "nanoKONTROL") == 1
+
+
+def test_find_port_never_falls_back_to_another_device():
+    assert find_port_index(["Midi Through:Midi Through Port-0 14:0"], "nanoKONTROL") is None
+    assert find_port_index([], "nanoKONTROL") is None

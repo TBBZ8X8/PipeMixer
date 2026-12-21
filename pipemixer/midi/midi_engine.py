@@ -9,6 +9,7 @@ new profile file.
 import json
 import os
 import subprocess
+import sys
 import threading
 import time
 import atexit
@@ -81,6 +82,11 @@ STATE_PATH = os.path.expanduser("~/.config/pipemixer/state.json")
 # ── ydotool key codes ─────────────────────────────────────────────────────────
 KEY_LEFT  = 105
 KEY_RIGHT = 106
+
+
+def find_port_index(ports: list[str], match: str) -> int | None:
+    """Index of the first port whose name contains `match`, or None."""
+    return next((i for i, name in enumerate(ports) if match in name), None)
 
 
 def decode_relative_knob(value: int, current: float, step: float, max_ticks: int = 8):
@@ -161,6 +167,7 @@ class MidiEngine:
 
         self._update_led_all()
         threading.Thread(target=self._poll_midi,             daemon=True).start()
+        threading.Thread(target=self._device_watch_loop,     daemon=True).start()
         threading.Thread(target=self._auto_unbind_loop,      daemon=True).start()
         threading.Thread(target=self._deferred_rebind_loop,  daemon=True).start()
 
@@ -208,8 +215,23 @@ class MidiEngine:
     # ------------------------------------------------------------------ Ports
 
     def _open_midi_ports(self, in_name, out_name) -> None:
-        in_ports  = self.midi_in.get_ports()
-        out_ports = self.midi_out.get_ports()
+        match = self.profile.get("device_match", "nanoKONTROL")
+
+        # Wait (quietly) until the controller is present; never open some other device.
+        warned = False
+        while True:
+            in_ports  = self.midi_in.get_ports()
+            out_ports = self.midi_out.get_ports()
+            in_idx  = find_port_index(in_ports, match)
+            out_idx = find_port_index(out_ports, match)
+            if in_idx is not None and out_idx is not None:
+                break
+            if not warned:
+                print(f"No MIDI device matching '{match}' found. Plug in the controller "
+                      f"(Cubase/Mackie mode); waiting...")
+                print(f"  Ports seen: {in_ports}")
+                warned = True
+            time.sleep(2.0)
 
         print("\nAvailable MIDI INPUT ports:")
         for i, name in enumerate(in_ports):
@@ -218,14 +240,34 @@ class MidiEngine:
         for i, name in enumerate(out_ports):
             print(f"  [{i}] {name}")
 
-        match = self.profile.get("device_match", "nanoKONTROL")
-        in_idx  = next((i for i, n in enumerate(in_ports)  if match in n), 1)
-        out_idx = next((i for i, n in enumerate(out_ports) if match in n), 1)
-
         self.midi_in.open_port(in_idx)
         self.midi_out.open_port(out_idx)
+        self._device_match = match
         print(f"Opened MIDI input:  {in_ports[in_idx]}")
         print(f"Opened MIDI output: {out_ports[out_idx]}")
+
+    def _device_watch_loop(self) -> None:
+        """Exit with an error if the controller disappears, so systemd restarts
+        the service; on restart it waits for the device in _open_midi_ports.
+        (Full in-process reconnect is planned for the Rust version.)"""
+        missing = 0
+        while True:
+            time.sleep(2.0)
+            try:
+                present = find_port_index(self.midi_in.get_ports(), self._device_match) is not None
+            except Exception as e:
+                print(f"MIDI port check failed: {e}")
+                present = False
+            missing = 0 if present else missing + 1
+            if missing >= 2:
+                print("MIDI controller disconnected; saving state and exiting "
+                      "(systemd will restart and wait for it).")
+                try:
+                    self.save_state()
+                except Exception:
+                    pass
+                sys.stdout.flush()
+                os._exit(1)
 
     # ------------------------------------------------------- Value persistence
 
