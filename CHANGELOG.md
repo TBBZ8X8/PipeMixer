@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.0
+- Stable Python release; no code changes from 0.5.10 beyond the version number
+- Verified on hardware: unplug exits and restarts via systemd, the service waits for the controller (logging once), and replug rebinds channels and restores saved positions
+
 ## 0.5.10
 - Logs are line-buffered, so messages reach the journal immediately (before, block buffering delayed them until exit, and `os._exit` on controller loss discarded them)
 - Installer's generated service now matches the tested unit (waits for the graphical session, 3 s delay)

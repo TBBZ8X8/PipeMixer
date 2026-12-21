@@ -1,4 +1,4 @@
-# PipeMixer — Development Handoff (Python 0.5.10 → Rust 2.0)
+# PipeMixer — Development Handoff (Python 0.6.0 → Rust 2.0)
 
 Purpose: a complete record of what the Python version does, what was learned building
 it, and where it is still weak, so the Rust rewrite can be written (and reviewed)
@@ -52,9 +52,9 @@ manual overrides; JSON device profile.
 | 0.5.8 | Unbinding never unmutes a mic; clearing a channel resets its mic-mute flag |
 | 0.5.9 | Subprocess timeouts; no "port 1" fallback; wait for the controller; exit on unplug |
 | 0.5.10 | Line-buffered logging; installer's service unit aligned with the tested one |
+| 0.6.0 | Formal stable Python tag; unplug, wait and replug verified on hardware |
 
-Planned: 0.6.0 as a formal "stable Python" tag (no code changes beyond what testing finds),
-then Rust 2.0.
+Next: Rust 2.0.
 
 ## 4. Hardware and platform facts (hard-won; keep these)
 
@@ -135,7 +135,7 @@ then Rust 2.0.
 Independent review (a different AI, read-only) also raised issues deliberately **not** fixed in Python
 (see §7).
 
-## 6. State files (formats as of 0.5.10; Rust must read them or migrate them)
+## 6. State files (formats as of 0.6.0; Rust must read them or migrate them)
 
 `~/.config/pipemixer/` :
 - `bindings.json` — per-channel list of app names (history), e.g. `["firefox"]`, `["java", "spotify", …]`.
@@ -170,7 +170,7 @@ unit identical to the tested one (it had drifted).
 - `kdotool` is the one dependency outside official repos (AUR on Arch). Ben's installed copy was verified:
   PKGBUILD pulled the upstream tarball with a real sha256 that matched GitHub's.
 
-## 8. Verification status (as of 0.5.10)
+## 8. Verification status (as of 0.6.0)
 
 Confirmed working by Ben on his machine: binding and auto-rebind at boot; slider restore on rebind;
 LED behavior; transport buttons; Spotify, Satisfactory, Minecraft, Proton games; mic knob on Discord
@@ -180,10 +180,12 @@ Heat Signature binding; unbind staying unbound; mute-all preserving individual m
 Unit tests (14 passing, `pytest tests`): name scoring, relative-knob decoding, release/mic-mute bookkeeping,
 MIDI port selection. No integration tests; the audio layer and MIDI I/O are untested by machine.
 
-Controller unplug while running: service exited with status 1 and was restarted by systemd (seen twice in the journal on 0.5.9); the exit message itself was lost to buffering (fixed in 0.5.10).
+Controller unplug while running: service exited with status 1 and was restarted by systemd (seen twice in the journal on 0.5.9); the exit message was lost to buffering (fixed in 0.5.10).
 
-**Not yet verified:** 0.5.10 on hardware; the `curl | bash` installer on a clean account/VM
-(a friend may try it); unplug/replug behavior; other desktops/distros/controllers.
+Verified on 0.5.10 (journal, 2026-12-20): unplug logs "MIDI controller disconnected", exits 1, systemd restarts after ~6 s; with the controller absent it logs "No MIDI device matching… waiting" once; on replug (~90 s later) it opens the ports and restores channels. A rebind of a new app (shipbreaker.exe) and its auto-unbind on close were also logged correctly. Observed cost: ~5 min CPU over 2 h 37 min (~3%) and ~32 MB RSS, consistent with the known polling gap.
+
+**Not yet verified:** the `curl | bash` installer on a clean account/VM
+(a friend may try it); other desktops/distros/controllers.
 
 ## 9. Guidance for the Rust rewrite
 

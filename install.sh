@@ -6,7 +6,7 @@
 set -e
 
 REPO="https://github.com/TBBZ8X8/PipeMixer"
-PIPEMIXER_VERSION="0.5.10"
+PIPEMIXER_VERSION="0.6.0"
 
 # Read answers from the keyboard even when the script itself is piped (curl | bash).
 # With no terminal at all, the answer is empty and each prompt falls back to its default.
