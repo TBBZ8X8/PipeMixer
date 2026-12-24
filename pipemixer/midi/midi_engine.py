@@ -296,6 +296,7 @@ class MidiEngine:
             try:
                 os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
                 data = {
+                    "version": 1,
                     "sliders": [round(v, 4) for v in self.slider_values],
                     "knobs": [round(v, 4) if k else None
                               for v, k in zip(self.knob_values, self._knob_known)],
@@ -642,7 +643,7 @@ class MidiEngine:
                         self._apply_channel_volume(i)
                 except Exception as e:
                     print(f"Volume frame error: {e}")
-            time.sleep(0.0005)
+            time.sleep(0.005)  # 5 ms: ~200 wakeups/s instead of ~2000
 
     # -------------------------------------------------------------- Handler
 

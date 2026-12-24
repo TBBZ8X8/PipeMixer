@@ -208,8 +208,8 @@ class PipeWireController:
         ready yet when starting via systemd at boot.
 
         Never blocks on interactive input when no TTY is attached
-        (e.g. running as a systemd service) — falls back to BEST_APP
-        or NONE automatically instead of hanging forever.
+        (e.g. running as a systemd service): the best-app fallback stays
+        off and nothing is saved. It is only enabled by an explicit "y".
         """
         # Retry detection a few times — KWin/compositor scripting may not
         # be ready in the first second after login on some systems.
@@ -240,9 +240,12 @@ class PipeWireController:
             except EOFError:
                 response = "n"
         else:
-            print("No TTY attached (running as a service) — defaulting to best-app fallback.")
-            print("Run 'pipemixer' manually in a terminal to choose a different option.")
-            response = "y"
+            # Never opt in on the user's behalf: binding the wrong app is worse
+            # than not binding. Do not save anything either (a slow boot must
+            # not permanently change the setting).
+            print("No TTY attached (running as a service): best-app fallback stays OFF.")
+            print("To enable it, run 'pipemixer' in a terminal and answer y.")
+            return FocusStrategy.NONE
 
         if response in ("y", "yes"):
             save_config({"allow_best_app_fallback": True})
@@ -708,7 +711,7 @@ class PipeWireController:
     def save_bindings(self, slider_app_history: list[list[str]]) -> None:
         try:
             with open(_get_save_path(), "w") as f:
-                json.dump({"bindings": slider_app_history}, f, indent=2)
+                json.dump({"version": 1, "bindings": slider_app_history}, f, indent=2)
         except Exception as e:
             print(f"Failed to save bindings: {e}")
 

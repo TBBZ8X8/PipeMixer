@@ -113,7 +113,7 @@ When goals conflict, earlier ones win.
 
 ## 7. Suggested milestones
 
-1. **Python 0.6 (stabilise).** Finish verification of 0.5.6 (including `curl | bash` on a clean account); add tests around state transitions; settle the Mackie-mode combo in the docs. These tests become the port's acceptance suite.
+1. **Python 0.6 (stabilise). Done, except one check.** Verified on hardware: binding, persistence, mic knobs, mic-mute persistence, unplug/wait/replug. 16 unit tests (name matching, knob decoding, release/mute bookkeeping, port selection, state-file loading) are the port's acceptance suite. Mackie-mode combo settled in the docs (SET + REW; still worth confirming against Korg's manual). **Still open:** `curl | bash` on a clean account. See `HANDOFF.md` for the full record.
 2. **Rust core.** Profile loader, channel engine, knob/slider decoding, state files, with tests mirroring the Python ones.
 3. **MIDI + audio backend.** Device I/O, LEDs, stream discovery and volume over the PulseAudio-compatible interface, event-driven.
 4. **Focus + matching.** KDE first (the tested target), then the other desktops.

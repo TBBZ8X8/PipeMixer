@@ -29,7 +29,7 @@ Control individual application volumes using a hardware MIDI controller — bind
 ## Requirements
 
 ### Hardware
-- Korg nanoKONTROL2 (must be in **Mackie Control mode** — see setup below)
+- Korg nanoKONTROL2 (must be in **Cubase (Mackie Control) mode** — see setup below)
 - Linux with PipeWire
 
 ### System tools
@@ -66,13 +66,13 @@ curl -fsSL https://raw.githubusercontent.com/TBBZ8X8/PipeMixer/main/install.sh |
 
 ## nanoKONTROL2 Setup
 
-The device must be in **Mackie Control mode** with **LED mode set to External**.
+The device must be in **Cubase (Mackie Control) mode** with **LED mode set to External**.
 
 **To enter Mackie mode:**
 1. Unplug the USB cable
-2. Hold **SET** + **MARKER ▶** simultaneously
+2. Hold **SET** + **◀◀ (REW)** simultaneously
 3. While holding both buttons, plug the USB cable back in
-4. Release the buttons — the device is now in Mackie mode
+4. Release the buttons — the device is now in Cubase (Mackie Control) mode
 
 You can verify it worked by running PipeMixer and checking the logs:
 ```bash
@@ -125,6 +125,8 @@ In Mackie mode the nanoKONTROL2 knobs are relative encoders: PipeMixer keeps the
 volume in software and re-syncs it when the knob hits either hard stop. The step
 size is `knobs.step` in the profile JSON.
 
+**Clearing a channel** (hold R) leaves any muted mic stream muted, so it can never come back live unexpectedly. To unmute it later, rebind the app and hold M.
+
 **Discord:** keep *Automatic Gain Control* **on** in Voice & Video → Advanced.
 With it off, Discord resets its capture stream to 100% within a second and the
 knob appears to do nothing.
@@ -138,7 +140,7 @@ Focus detection on GNOME Wayland requires the **window-calls** extension:
 1. Install from: https://extensions.gnome.org/extension/4724/window-calls/
 2. Restart PipeMixer: `systemctl --user restart pipemixer`
 
-Without it, PipeMixer will prompt you to use the "best app" fallback on first run.
+Without it, PipeMixer cannot see which window is focused, so the R button won't bind anything. There is an optional "best app" fallback (binds whichever app is playing audio), but it is **off by default** and is never enabled automatically. To turn it on, run `pipemixer` in a terminal and answer `y` when asked.
 
 ---
 
@@ -216,7 +218,8 @@ rm -rf ~/.config/pipemixer
 
 - [x] v0.4.x — Installer updates, README, single-file curl install
 - [x] v0.5.x — `pulsectl` event-driven volume, mic knobs, saved slider/knob positions
-- [ ] v2.0.0 — Rust rewrite using `pipewire-rs` + `midir` (single binary, no Python)
+- [x] v0.6.x — Stable Python release: reconnect on unplug, saved mic mute, unit tests
+- [ ] v2.0.0 — Rust rewrite (single binary, no Python): PulseAudio-compatible interface via `libpulse` + `midir`; see `ARCHITECTURE.md`
 
 ---
 

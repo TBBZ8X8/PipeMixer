@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.1
+- MIDI loop sleeps 5 ms instead of 0.5 ms (about 200 wakeups/s instead of 2000); expected to cut idle CPU noticeably. Measure before/after
+- Best-app focus fallback is never enabled automatically; without a TTY it stays off and nothing is saved (matches ARCHITECTURE.md). Enable it by running `pipemixer` in a terminal
+- `state.json` and `bindings.json` now carry `"version": 1`
+- Installer: Mackie-mode combo corrected to SET + REW; the Mackie prompt no longer exits when there is no terminal (informational only); uninstall line also removes the service file
+
 ## 0.6.0
 - Stable Python release; no code changes from 0.5.10 beyond the version number
 - Verified on hardware: unplug exits and restarts via systemd, the service waits for the controller (logging once), and replug rebinds channels and restores saved positions

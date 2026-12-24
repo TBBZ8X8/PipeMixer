@@ -3,7 +3,7 @@
   "device_match": "nanoKONTROL",
   "mode": "mackie",
   "notes": {
-    "How to enter Mackie mode": "Hold SET MARKER + FF while connecting USB cable"
+    "How to enter Cubase (Mackie Control) mode": "Hold SET + REW (◀◀) while connecting the USB cable"
   },
   "leds": {
     "rec_base":  0,

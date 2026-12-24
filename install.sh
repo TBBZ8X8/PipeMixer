@@ -6,7 +6,7 @@
 set -e
 
 REPO="https://github.com/TBBZ8X8/PipeMixer"
-PIPEMIXER_VERSION="0.6.0"
+PIPEMIXER_VERSION="0.6.1"
 
 # Read answers from the keyboard even when the script itself is piped (curl | bash).
 # With no terminal at all, the answer is empty and each prompt falls back to its default.
@@ -166,23 +166,18 @@ echo ""
 # ── nanoKONTROL2 Mackie mode prompt ──────────────────────────────────────────
 info "nanoKONTROL2 setup"
 echo ""
-echo "  PipeMixer requires your nanoKONTROL2 to be in Mackie Control mode."
+echo "  PipeMixer requires your nanoKONTROL2 to be in Cubase (Mackie Control) mode."
 echo "  If you haven't done this yet:"
 echo ""
 echo "    1. Unplug the USB cable"
-echo "    2. Hold SET + MARKER ▶ simultaneously"
+echo "    2. Hold SET + ◀◀ (REW) simultaneously"
 echo "    3. While holding both, plug the USB cable back in"
 echo "    4. Release the buttons"
 echo ""
-prompt "  Is your nanoKONTROL2 in Mackie mode? [y/N] " mk_response
-case "$mk_response" in
-    [yY]*) success "Mackie mode confirmed" ;;
-    *)
-        warn "Please switch to Mackie mode and re-run the installer."
-        echo "  Full instructions: ${REPO}#nanokontrol2-setup"
-        exit 0
-        ;;
-esac
+echo "  (Not sure? Plug it in and run: aseqdump -p nanoKONTROL2 — Mackie mode"
+echo "   sends Note On messages when you press the R/S/M buttons.)"
+success "Continuing; you can switch modes any time and restart the service"
+
 echo ""
 
 # ── Dependency checks ─────────────────────────────────────────────────────────
@@ -309,5 +304,5 @@ echo ""
 echo "  View logs:   journalctl --user -u pipemixer -f"
 echo "  Restart:     systemctl --user restart pipemixer"
 echo "  Stop:        systemctl --user stop pipemixer"
-echo "  Uninstall:   pipx uninstall pipemixer && systemctl --user disable --now pipemixer"
+echo "  Uninstall:   systemctl --user disable --now pipemixer && rm ~/.config/systemd/user/pipemixer.service && pipx uninstall pipemixer"
 echo ""

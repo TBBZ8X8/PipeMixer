@@ -1,7 +1,10 @@
+import json
+
 import pytest
 
 from pipemixer.audio.pipewire_controller import PipeWireController
-from pipemixer.midi.midi_engine import decode_relative_knob, find_port_index
+from pipemixer.midi import midi_engine
+from pipemixer.midi.midi_engine import MidiEngine, decode_relative_knob, find_port_index
 
 
 @pytest.fixture
@@ -94,3 +97,29 @@ def test_find_port_matches_by_name():
 def test_find_port_never_falls_back_to_another_device():
     assert find_port_index(["Midi Through:Midi Through Port-0 14:0"], "nanoKONTROL") is None
     assert find_port_index([], "nanoKONTROL") is None
+
+
+# ── state file compatibility ─────────────────────────────────────────────────
+
+def _bare_engine(n=8):
+    e = MidiEngine.__new__(MidiEngine)
+    e.num_channels = n
+    e.slider_values = [0.0] * n
+    e.knob_values = [0.5] * n
+    e._knob_known = [False] * n
+    e.input_muted = [False] * n
+    return e
+
+
+@pytest.mark.parametrize("extra", [{}, {"version": 1}])
+def test_state_loads_with_or_without_version(tmp_path, monkeypatch, extra):
+    path = tmp_path / "state.json"
+    path.write_text(json.dumps({**extra, "sliders": [0.25] + [0.0] * 7,
+                                "knobs": [0.75] + [None] * 7,
+                                "input_muted": [True] + [False] * 7}))
+    monkeypatch.setattr(midi_engine, "STATE_PATH", str(path))
+    e = _bare_engine()
+    e._load_state()
+    assert e.slider_values[0] == 0.25
+    assert e.knob_values[0] == 0.75 and e._knob_known[0]
+    assert e.input_muted[0] is True
