@@ -1,10 +1,10 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "pipemixer"
-version = "0.6.1"
+version = "0.6.2"
 description = "MIDI-controlled per-app volume mixer for Linux/PipeWire"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -14,6 +14,9 @@ dependencies = [
     "pulsectl>=22.3",
     "psutil>=5.9",
 ]
+
+[project.optional-dependencies]
+test = ["pytest"]
 
 [project.scripts]
 pipemixer = "pipemixer.main:main"

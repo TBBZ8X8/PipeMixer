@@ -6,7 +6,7 @@
 set -e
 
 REPO="https://github.com/TBBZ8X8/PipeMixer"
-PIPEMIXER_VERSION="0.6.1"
+PIPEMIXER_VERSION="0.6.2"
 
 # Read answers from the keyboard even when the script itself is piped (curl | bash).
 # With no terminal at all, the answer is empty and each prompt falls back to its default.
@@ -174,7 +174,7 @@ echo "    2. Hold SET + ◀◀ (REW) simultaneously"
 echo "    3. While holding both, plug the USB cable back in"
 echo "    4. Release the buttons"
 echo ""
-echo "  (Not sure? Plug it in and run: aseqdump -p nanoKONTROL2 — Mackie mode"
+echo "  (Not sure? Plug it in and run: aseqdump -p nanoKONTROL2 (from alsa-utils) — Mackie mode"
 echo "   sends Note On messages when you press the R/S/M buttons.)"
 success "Continuing; you can switch modes any time and restart the service"
 
@@ -202,7 +202,7 @@ case "$FOCUS_TOOL" in
         warn "GNOME Wayland detected."
         warn "Focus detection requires the 'window-calls' extension:"
         warn "  https://extensions.gnome.org/extension/4724/window-calls/"
-        warn "Without it, PipeMixer will prompt you to use a fallback on first run."
+        warn "Without it, PipeMixer cannot see the focused window, so R will not bind anything (the optional best-app fallback is off by default; see the README)."
         ;;
     swaymsg|hyprctl)
         success "Focus detection: $FOCUS_TOOL (built into your compositor)" ;;

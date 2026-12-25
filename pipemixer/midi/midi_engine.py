@@ -365,6 +365,11 @@ class MidiEngine:
             print("Bind failed: no app")
             return
 
+        # Replacing a different app on this channel: stop managing the old one
+        # (otherwise the 2 s re-apply loop keeps forcing its volume forever).
+        if current:
+            self.pw.release(current)
+
         for i in range(self.num_channels):
             if i == channel_index:
                 continue

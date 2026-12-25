@@ -1,9 +1,15 @@
 # Changelog
 
+## 0.6.2
+- Fix: binding a different app onto a channel that already had one now releases the old app. Before, the old app kept having its volume forced every 2 s. (Found while porting to Rust.)
+- Removed a stray duplicate `pipemixer/midi_engine.py` that had been committed by mistake (no effect on behavior)
+- Installer: GNOME warning no longer claims a prompt appears; hint says `aseqdump` comes from alsa-utils
+
 ## 0.6.1
 - MIDI loop sleeps 5 ms instead of 0.5 ms (about 200 wakeups/s instead of 2000); expected to cut idle CPU noticeably. Measure before/after
 - Best-app focus fallback is never enabled automatically; without a TTY it stays off and nothing is saved (matches ARCHITECTURE.md). Enable it by running `pipemixer` in a terminal
 - `state.json` and `bindings.json` now carry `"version": 1`
+- `pyproject.toml`: setuptools>=77 (needed for `license = "MIT"`); `pip install .[test]` installs pytest
 - Installer: Mackie-mode combo corrected to SET + REW; the Mackie prompt no longer exits when there is no terminal (informational only); uninstall line also removes the service file
 
 ## 0.6.0

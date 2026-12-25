@@ -123,3 +123,26 @@ def test_state_loads_with_or_without_version(tmp_path, monkeypatch, extra):
     assert e.slider_values[0] == 0.25
     assert e.knob_values[0] == 0.75 and e._knob_known[0]
     assert e.input_muted[0] is True
+
+
+# ── binding over an occupied channel ─────────────────────────────────────────
+
+def test_binding_a_new_app_releases_the_old_one():
+    e = MidiEngine.__new__(MidiEngine)
+    e.num_channels = 2
+    e.slider_app = ["spotify", None]
+    e.slider_app_history = [["spotify"], []]
+    e._manual_unbound = [set(), set()]
+    released = []
+
+    class FakePW:
+        def release(self, app):
+            released.append(app)
+
+    e.pw = FakePW()
+    e._update_led = e._update_led_all = e._apply_channel_volume = lambda *a: None
+    e._apply_knob = e._save_bindings = lambda *a: None
+
+    e.bind_slider_to_app(0, "firefox")
+    assert released == ["spotify"]
+    assert e.slider_app[0] == "firefox"
